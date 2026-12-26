@@ -107,6 +107,19 @@ class WindowsPlatform:
         except Exception:
             return None
 
+    def ram_slots(self) -> int | None:
+        """꽂혀 있는 램 개수."""
+        n = len(_cim("Win32_PhysicalMemory", "Capacity"))
+        return n or None
+
+    def power_plugged(self) -> bool | None:
+        """충전기 연결 여부. 배터리가 없으면 None."""
+        try:
+            b = psutil.sensors_battery()
+        except Exception:
+            return None
+        return None if b is None else bool(b.power_plugged)
+
     # ---- Windows 설정 (읽기만) ----
 
     def power_scheme(self) -> tuple[str | None, str | None]:

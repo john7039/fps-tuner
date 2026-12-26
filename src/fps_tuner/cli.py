@@ -1,6 +1,7 @@
 """터미널 화면. 판단 결과를 받아서 보여 주기만 한다 (5단계에서 GUI로 바뀌는 부분)."""
 import typer
 
+from .advice import advise
 from .checks import check_gpu_setup, check_refresh_rate
 from .platform import get_platform
 from .specs import read_specs
@@ -53,6 +54,15 @@ def diagnose(
     ]
     for r in results:
         typer.echo(f"{MARK[r.status]} {r.name}: {r.message}")
+
+    typer.echo("")
+    typer.echo("== 조언 (일반적인 조언입니다 — 효과는 3단계에서 직접 재서 확인합니다) ==")
+    tips = advise(s, p.ram_slots(), p.power_plugged())
+    if not tips:
+        typer.echo("특별한 조언이 없습니다")
+    for a in tips:
+        typer.echo(f"{'[경고]' if a.level == 'warn' else '[조언]'} {a.text}")
+        typer.echo(f"        이유: {a.reason}")
 
 
 if __name__ == "__main__":
