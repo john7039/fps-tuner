@@ -42,5 +42,5 @@ def test_UPS_달린_데스크톱은_모름():
 
 def test_저사양_노트북():
     s = read_specs(MockPlatform(cpu_cores=4, cpu_threads=8, ram_gb=8.0,
-                                gpu_names=["Intel(R) UHD Graphics"], chassis_types=[10], has_battery=True))
+                                gpus=[("Intel(R) UHD Graphics", 128 * 1024**2)], chassis_types=[10], has_battery=True))
     assert s.form_factor == "laptop" and s.ram_gb == 8.0

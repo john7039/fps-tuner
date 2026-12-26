@@ -1,14 +1,16 @@
 """터미널 화면. 판단 결과를 받아서 보여 주기만 한다 (5단계에서 GUI로 바뀌는 부분)."""
 import typer
 
-from .checks import check_refresh_rate
+from .checks import check_gpu_setup, check_refresh_rate
 from .platform import get_platform
 from .specs import read_specs
 
 app = typer.Typer(add_completion=False, help="fps-tuner — 저사양 PC 게임 환경 진단")
 
 FORM = {"laptop": "노트북", "desktop": "데스크톱", "unknown": "모름"}
-MARK = {"ok": "[정상]", "warn": "[경고]", "unknown": "[확인 불가]"}
+MARK = {"ok": "[정상]", "warn": "[경고]", "info": "[안내]", "unknown": "[확인 불가]"}
+KIND = {"integrated": "내장", "discrete": "외장", "unknown": "모름"}
+BASIS = {"name": " · 이름으로 추정", "vram": " · 메모리 크기로 추정"}
 
 
 @app.callback()
@@ -28,12 +30,15 @@ def diagnose(mock: bool = typer.Option(False, "--mock", help="가짜 값으로 �
     typer.echo("== PC 구성 ==")
     typer.echo(f"CPU   {_v(s.cpu_name)} ({_v(s.cpu_cores)}코어 / {_v(s.cpu_threads)}스레드)")
     typer.echo(f"램    {_v(s.ram_gb, 'GB')}")
-    typer.echo(f"GPU   {', '.join(s.gpu_names) if s.gpu_names else '확인 불가'}")
+    if not s.gpus:
+        typer.echo("GPU   확인 불가")
+    for g in s.gpus:
+        typer.echo(f"GPU   {g.name} ({KIND[g.kind]}{BASIS.get(g.basis, '')}, 전용 메모리 {_v(g.vram_gb, 'GB')})")
     typer.echo(f"형태  {FORM[s.form_factor]}")
     typer.echo("")
     typer.echo("== 진단 ==")
-    r = check_refresh_rate(p)
-    typer.echo(f"{MARK[r.status]} {r.name}: {r.message}")
+    for r in (check_refresh_rate(p), check_gpu_setup(s.gpus, s.gpu_setup)):
+        typer.echo(f"{MARK[r.status]} {r.name}: {r.message}")
 
 
 if __name__ == "__main__":

@@ -92,8 +92,10 @@ class WindowsPlatform:
     def ram_gb(self) -> float | None:
         return round(psutil.virtual_memory().total / 1024**3, 1)
 
-    def gpu_names(self) -> list[str]:
-        return [str(x) for x in _cim("Win32_VideoController", "Name")]
+    def gpus(self) -> list[tuple[str, int | None]]:
+        """(이름, 전용 메모리 바이트). 메모리는 레지스트리의 드라이버 정보에서 읽는다."""
+        vram = _vram_by_name()
+        return [(str(n), vram.get(str(n))) for n in _cim("Win32_VideoController", "Name")]
 
     def chassis_types(self) -> list[int]:
         return [int(x) for x in _cim("Win32_SystemEnclosure", "ChassisTypes")]
@@ -120,3 +122,41 @@ def _cim(cls: str, prop: str) -> list:
         return data if isinstance(data, list) else [data]
     except (OSError, subprocess.SubprocessError, ValueError):
         return []
+
+
+_DISPLAY_CLASS = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+
+
+def _vram_by_name() -> dict[str, int]:
+    """디스플레이 장치 드라이버 정보에서 '이름 → 전용 메모리(바이트)'를 모은다.
+
+    Win32_VideoController.AdapterRAM 은 4GB에서 잘리므로 쓰지 않는다.
+    """
+    result: dict[str, int] = {}
+    try:
+        root = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _DISPLAY_CLASS)
+    except OSError:
+        return result
+    i = 0
+    while True:
+        try:
+            sub = winreg.EnumKey(root, i)
+        except OSError:
+            break
+        i += 1
+        try:
+            key = winreg.OpenKey(root, sub)
+            name = winreg.QueryValueEx(key, "DriverDesc")[0]
+        except OSError:
+            continue
+        size = None
+        for value in ("HardwareInformation.qwMemorySize", "HardwareInformation.MemorySize"):
+            try:
+                raw = winreg.QueryValueEx(key, value)[0]
+                size = int.from_bytes(raw, "little") if isinstance(raw, bytes) else int(raw)
+                break
+            except (OSError, ValueError):
+                continue
+        if size:
+            result[str(name)] = size
+    return result

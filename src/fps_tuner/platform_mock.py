@@ -14,14 +14,15 @@ class MockPlatform:
         cpu_cores: int | None = 8,
         cpu_threads: int | None = 16,
         ram_gb: float | None = 64.0,
-        gpu_names: list[str] | None = None,
+        gpus: list[tuple[str, int | None]] | None = None,
         chassis_types: list[int] | None = None,
         has_battery: bool | None = False,
     ):
         self._refresh = (refresh_current, refresh_max)
         self._cpu_name, self._cores, self._threads = cpu_name, cpu_cores, cpu_threads
         self._ram = ram_gb
-        self._gpus = ["NVIDIA GeForce RTX 2080 Ti"] if gpu_names is None else gpu_names
+        # (이름, 전용 메모리 바이트) — 2080 Ti는 11GB
+        self._gpus = [("NVIDIA GeForce RTX 2080 Ti", 11 * 1024**3)] if gpus is None else gpus
         self._chassis = [3] if chassis_types is None else chassis_types
         self._battery = has_battery
 
@@ -30,6 +31,6 @@ class MockPlatform:
     def cpu_cores(self): return self._cores
     def cpu_threads(self): return self._threads
     def ram_gb(self): return self._ram
-    def gpu_names(self): return list(self._gpus)
+    def gpus(self): return list(self._gpus)
     def chassis_types(self): return list(self._chassis)
     def has_battery(self): return self._battery
