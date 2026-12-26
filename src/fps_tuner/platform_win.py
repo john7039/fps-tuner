@@ -3,7 +3,12 @@
 ctypes.windll 은 Windows에만 있으므로, 이 파일은 Windows에서만 불러온다.
 """
 import ctypes
+import json
+import subprocess
+import winreg
 from ctypes import wintypes
+
+import psutil
 
 ENUM_CURRENT_SETTINGS = -1
 
@@ -67,3 +72,51 @@ class WindowsPlatform:
             i += 1
 
         return float(current.dmDisplayFrequency), (float(best) if best > 1 else None)
+
+    # ---- PC 구성 ----
+    # 모두 Windows 기본 기능: psutil, 레지스트리, PowerShell의 CIM(WMI) 조회. 드라이버 없음.
+
+    def cpu_name(self) -> str | None:
+        try:
+            key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0")
+            return winreg.QueryValueEx(key, "ProcessorNameString")[0].strip()
+        except OSError:
+            return None
+
+    def cpu_cores(self) -> int | None:
+        return psutil.cpu_count(logical=False)
+
+    def cpu_threads(self) -> int | None:
+        return psutil.cpu_count(logical=True)
+
+    def ram_gb(self) -> float | None:
+        return round(psutil.virtual_memory().total / 1024**3, 1)
+
+    def gpu_names(self) -> list[str]:
+        return [str(x) for x in _cim("Win32_VideoController", "Name")]
+
+    def chassis_types(self) -> list[int]:
+        return [int(x) for x in _cim("Win32_SystemEnclosure", "ChassisTypes")]
+
+    def has_battery(self) -> bool | None:
+        try:
+            return psutil.sensors_battery() is not None
+        except Exception:
+            return None
+
+
+def _cim(cls: str, prop: str) -> list:
+    """PowerShell로 CIM(WMI) 값을 읽는다. 실패하면 빈 목록."""
+    cmd = f"Get-CimInstance {cls} | Select-Object -ExpandProperty {prop} | ConvertTo-Json -Compress"
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", cmd],
+            capture_output=True, text=True, timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout.strip()
+        if not out:
+            return []
+        data = json.loads(out)
+        return data if isinstance(data, list) else [data]
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
