@@ -4,6 +4,7 @@ ctypes.windll 은 Windows에만 있으므로, 이 파일은 Windows에서만 불
 """
 import ctypes
 import json
+import re
 import subprocess
 import winreg
 from ctypes import wintypes
@@ -105,6 +106,38 @@ class WindowsPlatform:
             return psutil.sensors_battery() is not None
         except Exception:
             return None
+
+    # ---- Windows 설정 (읽기만) ----
+
+    def power_scheme(self) -> tuple[str | None, str | None]:
+        """(GUID, 이름). powercfg 출력 예: 전원 구성표 GUID: 381b...  (균형 조정)"""
+        try:
+            out = subprocess.run(["powercfg", "/getactivescheme"], capture_output=True, text=True,
+                                 errors="replace", timeout=10,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None, None
+        m = re.search(r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*\((.*)\)", out)
+        return (m.group(1).lower(), m.group(2).strip()) if m else (None, None)
+
+    def game_mode(self) -> bool | None:
+        """값이 없으면 Windows 기본값(켜짐)."""
+        try:
+            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\GameBar")
+            return bool(winreg.QueryValueEx(key, "AutoGameModeEnabled")[0])
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return None
+
+    def hags(self) -> bool | None:
+        """HwSchMode: 2 = 켜짐, 1 = 꺼짐, 없으면 지원 안 함/모름."""
+        try:
+            key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers")
+            v = winreg.QueryValueEx(key, "HwSchMode")[0]
+        except OSError:
+            return None
+        return {2: True, 1: False}.get(v)
 
 
 def _cim(cls: str, prop: str) -> list:

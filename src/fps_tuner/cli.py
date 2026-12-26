@@ -4,6 +4,7 @@ import typer
 from .checks import check_gpu_setup, check_refresh_rate
 from .platform import get_platform
 from .specs import read_specs
+from .winsettings import check_game_mode, check_hags, check_power_plan
 
 app = typer.Typer(add_completion=False, help="fps-tuner — 저사양 PC 게임 환경 진단")
 
@@ -37,7 +38,14 @@ def diagnose(mock: bool = typer.Option(False, "--mock", help="가짜 값으로 �
     typer.echo(f"형태  {FORM[s.form_factor]}")
     typer.echo("")
     typer.echo("== 진단 ==")
-    for r in (check_refresh_rate(p), check_gpu_setup(s.gpus, s.gpu_setup)):
+    results = [
+        check_refresh_rate(p),
+        check_gpu_setup(s.gpus, s.gpu_setup),
+        check_power_plan(*p.power_scheme(), s.form_factor),
+        check_game_mode(p.game_mode()),
+        check_hags(p.hags()),
+    ]
+    for r in results:
         typer.echo(f"{MARK[r.status]} {r.name}: {r.message}")
 
 
