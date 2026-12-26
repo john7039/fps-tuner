@@ -20,6 +20,8 @@ class MockPlatform:
         power_scheme: tuple[str | None, str | None] = ("381b4222-f694-41f0-9685-ff5bb260df2e", "균형 조정"),
         game_mode: bool | None = True,
         hags: bool | None = True,
+        gpu_temps: list[tuple[str, float | None]] | None = None,
+        cpu_temp_raw: float | None = None,
     ):
         self._refresh = (refresh_current, refresh_max)
         self._cpu_name, self._cores, self._threads = cpu_name, cpu_cores, cpu_threads
@@ -29,6 +31,8 @@ class MockPlatform:
         self._chassis = [3] if chassis_types is None else chassis_types
         self._battery = has_battery
         self._power, self._game_mode, self._hags = power_scheme, game_mode, hags
+        self._gpu_temps = [("NVIDIA GeForce RTX 2080 Ti", 41.0)] if gpu_temps is None else gpu_temps
+        self._cpu_temp = cpu_temp_raw
 
     def refresh_rate(self): return self._refresh
     def cpu_name(self): return self._cpu_name
@@ -41,3 +45,5 @@ class MockPlatform:
     def power_scheme(self): return self._power
     def game_mode(self): return self._game_mode
     def hags(self): return self._hags
+    def gpu_temps(self): return list(self._gpu_temps)
+    def cpu_temp_raw(self): return self._cpu_temp

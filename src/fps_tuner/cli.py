@@ -4,6 +4,7 @@ import typer
 from .checks import check_gpu_setup, check_refresh_rate
 from .platform import get_platform
 from .specs import read_specs
+from .temps import check_cpu_temp, check_gpu_temps
 from .winsettings import check_game_mode, check_hags, check_power_plan
 
 app = typer.Typer(add_completion=False, help="fps-tuner — 저사양 PC 게임 환경 진단")
@@ -24,7 +25,10 @@ def _v(x, unit=""):
 
 
 @app.command()
-def diagnose(mock: bool = typer.Option(False, "--mock", help="가짜 값으로 실행 (Windows가 아닐 때 자동)")):
+def diagnose(
+    mock: bool = typer.Option(False, "--mock", help="가짜 값으로 실행 (Windows가 아닐 때 자동)"),
+    unverified: bool = typer.Option(False, "--unverified", help="아직 확인 전인 값(CPU 온도)도 보여 준다 — 개발 확인용"),
+):
     """지금 PC 상태를 진단한다."""
     p = get_platform(mock)
     s = read_specs(p)
@@ -44,6 +48,8 @@ def diagnose(mock: bool = typer.Option(False, "--mock", help="가짜 값으로 �
         check_power_plan(*p.power_scheme(), s.form_factor),
         check_game_mode(p.game_mode()),
         check_hags(p.hags()),
+        check_gpu_temps(p.gpu_temps()),
+        check_cpu_temp(p.cpu_temp_raw(), show_unverified=unverified),
     ]
     for r in results:
         typer.echo(f"{MARK[r.status]} {r.name}: {r.message}")

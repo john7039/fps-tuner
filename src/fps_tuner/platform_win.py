@@ -139,10 +139,27 @@ class WindowsPlatform:
             return None
         return {2: True, 1: False}.get(v)
 
+    # ---- 온도 ----
 
-def _cim(cls: str, prop: str) -> list:
+    def gpu_temps(self) -> list[tuple[str, float | None]]:
+        """① Windows 그래픽 정보(D3DKMT) → 안 되면 ② NVIDIA 공식 라이브러리(NVML)."""
+        temps = _d3dkmt_gpu_temps()
+        if any(t is not None for _, t in temps):
+            return temps
+        return _nvml_gpu_temps()
+
+    def cpu_temp_raw(self) -> float | None:
+        from .temps import decikelvin_to_c
+        values = _cim("MSAcpi_ThermalZoneTemperature", "CurrentTemperature", namespace="root/wmi")
+        temps = [decikelvin_to_c(float(v)) for v in values if v]
+        temps = [t for t in temps if t is not None]
+        return max(temps) if temps else None
+
+
+def _cim(cls: str, prop: str, namespace: str = "root/cimv2") -> list:
     """PowerShell로 CIM(WMI) 값을 읽는다. 실패하면 빈 목록."""
-    cmd = f"Get-CimInstance {cls} | Select-Object -ExpandProperty {prop} | ConvertTo-Json -Compress"
+    cmd = (f"Get-CimInstance -Namespace {namespace} -ClassName {cls} -ErrorAction SilentlyContinue "
+           f"| Select-Object -ExpandProperty {prop} | ConvertTo-Json -Compress")
     try:
         out = subprocess.run(
             ["powershell", "-NoProfile", "-Command", cmd],
@@ -192,4 +209,103 @@ def _vram_by_name() -> dict[str, int]:
                 continue
         if size:
             result[str(name)] = size
+    return result
+
+
+# ---- GPU 온도: Windows 그래픽 정보 (D3DKMT) ----
+# 작업 관리자가 GPU 온도를 보여 줄 때 쓰는 Windows 기본 기능 (gdi32.dll). 드라이버 설치 없음.
+# Windows 10 2004 이후, 외장 그래픽에서 동작. 구조체는 Windows SDK의 d3dkmthk.h 를 따른다.
+
+_KMTQAITYPE_ADAPTERREGISTRYINFO = 8
+_KMTQAITYPE_ADAPTERPERFDATA = 62
+
+
+class _LUID(ctypes.Structure):
+    _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
+
+
+class _ADAPTERINFO(ctypes.Structure):
+    _fields_ = [("hAdapter", ctypes.c_uint), ("AdapterLuid", _LUID),
+                ("NumOfSources", wintypes.ULONG), ("bPrecisePresentRegionsPreferred", wintypes.BOOL)]
+
+
+class _ENUMADAPTERS2(ctypes.Structure):
+    _fields_ = [("NumAdapters", wintypes.ULONG), ("pAdapters", ctypes.POINTER(_ADAPTERINFO))]
+
+
+class _QUERYADAPTERINFO(ctypes.Structure):
+    _fields_ = [("hAdapter", ctypes.c_uint), ("Type", ctypes.c_int),
+                ("pPrivateDriverData", ctypes.c_void_p), ("PrivateDriverDataSize", ctypes.c_uint)]
+
+
+class _ADAPTER_PERFDATA(ctypes.Structure):
+    _fields_ = [("PhysicalAdapterIndex", ctypes.c_uint32), ("MemoryFrequency", ctypes.c_uint64),
+                ("MaxMemoryFrequency", ctypes.c_uint64), ("MaxMemoryFrequencyOC", ctypes.c_uint64),
+                ("MemoryBandwidth", ctypes.c_uint64), ("PCIEBandwidth", ctypes.c_uint64),
+                ("FanRPM", wintypes.ULONG), ("Power", wintypes.ULONG),
+                ("Temperature", wintypes.ULONG), ("PowerStateOverride", ctypes.c_ubyte)]
+
+
+class _ADAPTERREGISTRYINFO(ctypes.Structure):
+    _fields_ = [("AdapterString", wintypes.WCHAR * 260), ("BiosString", wintypes.WCHAR * 260),
+                ("DacType", wintypes.WCHAR * 260), ("ChipType", wintypes.WCHAR * 260)]
+
+
+class _CLOSEADAPTER(ctypes.Structure):
+    _fields_ = [("hAdapter", ctypes.c_uint)]
+
+
+def _d3dkmt_query(gdi, handle: int, kind: int, out) -> bool:
+    q = _QUERYADAPTERINFO(handle, kind, ctypes.cast(ctypes.byref(out), ctypes.c_void_p), ctypes.sizeof(out))
+    return gdi.D3DKMTQueryAdapterInfo(ctypes.byref(q)) == 0  # 0 = STATUS_SUCCESS
+
+
+def _d3dkmt_gpu_temps() -> list[tuple[str, float | None]]:
+    from .gpu import is_virtual
+    from .temps import decicelsius_to_c
+    try:
+        gdi = ctypes.WinDLL("gdi32")
+        enum = _ENUMADAPTERS2()
+        if gdi.D3DKMTEnumAdapters2(ctypes.byref(enum)) != 0 or enum.NumAdapters == 0:
+            return []
+        buf = (_ADAPTERINFO * enum.NumAdapters)()
+        enum.pAdapters = buf
+        if gdi.D3DKMTEnumAdapters2(ctypes.byref(enum)) != 0:
+            return []
+    except (OSError, AttributeError):
+        return []
+
+    result = []
+    for a in buf[: enum.NumAdapters]:
+        reg = _ADAPTERREGISTRYINFO()
+        name = reg.AdapterString if _d3dkmt_query(gdi, a.hAdapter, _KMTQAITYPE_ADAPTERREGISTRYINFO, reg) else ""
+        perf = _ADAPTER_PERFDATA()
+        temp = decicelsius_to_c(perf.Temperature) if _d3dkmt_query(gdi, a.hAdapter, _KMTQAITYPE_ADAPTERPERFDATA, perf) else None
+        gdi.D3DKMTCloseAdapter(ctypes.byref(_CLOSEADAPTER(a.hAdapter)))
+        if name and not is_virtual(name):
+            result.append((name, temp))
+    return result
+
+
+# ---- GPU 온도: NVIDIA 공식 라이브러리 (NVML) — 선택 설치: pip install "fps-tuner[nvidia]" ----
+
+def _nvml_gpu_temps() -> list[tuple[str, float | None]]:
+    try:
+        import pynvml
+        pynvml.nvmlInit()
+    except Exception:
+        return []
+    result = []
+    try:
+        for i in range(pynvml.nvmlDeviceGetCount()):
+            h = pynvml.nvmlDeviceGetHandleByIndex(i)
+            name = pynvml.nvmlDeviceGetName(h)
+            name = name.decode() if isinstance(name, bytes) else name
+            try:
+                t = float(pynvml.nvmlDeviceGetTemperature(h, pynvml.NVML_TEMPERATURE_GPU))
+            except Exception:
+                t = None
+            result.append((name, t))
+    finally:
+        pynvml.nvmlShutdown()
     return result
